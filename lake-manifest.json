@@ -1,0 +1,14 @@
+{"version": "1.3.0",
+ "packagesDir": ".lake/packages",
+ "packages":
+ [{"type": "path",
+   "scope": "",
+   "name": "leancad",
+   "manifestFile": "lake-manifest.json",
+   "inherited": false,
+   "dir": "../leancad",
+   "copy": false,
+   "configFile": "lakefile.toml"}],
+ "name": "«brep-conformance-leancad»",
+ "lakeDir": ".lake",
+ "fixedToolchain": false}

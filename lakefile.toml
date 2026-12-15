@@ -1,0 +1,15 @@
+name = "brep-conformance-leancad"
+version = "0.1.0"
+defaultTargets = ["leancad-adapter"]
+
+[leanOptions]
+autoImplicit = false
+
+# leancad, checked out beside this adapter (netrondev/leancad).
+[[require]]
+name = "leancad"
+path = "../leancad"
+
+[[lean_exe]]
+name = "leancad-adapter"
+root = "Main"
