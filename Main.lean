@@ -8,7 +8,7 @@ import LeanKernel
 open Lean LeanKernel Solid
 
 /-- The leancad commit this adapter is built and pinned against. -/
-def leancadRev : String := "conformance"
+def leancadRev : String := "57e9b0c"
 
 /-! ### Refusals -/
 
