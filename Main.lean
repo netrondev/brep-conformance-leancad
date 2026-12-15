@@ -177,16 +177,22 @@ def segOf (j : Json) : M Seg := do
     if (j.getObjVal? k).isOk then unsupported s!"a `{k}` segment: leancad's outlines are of lines and circular arcs"
   unsupported s!"a segment leancad has no curve for: {j.compress}"
 
-def ofFloat2 (x y : Float) : P2 := (Surd.ofRat (floatRat x), Surd.ofRat (floatRat y))
+/-- Radians as the degrees leancad's `degrees` takes: the simplest rational within 10⁻¹¹° of them,
+so that a quarter turn written in doubles is 90. -/
+def degOf (a : Rat) : Rat :=
+  let d := 180 * (a.float / 3.141592653589793)
+  if d.abs < 1e-11 then 0 else
+  let q := simplest 60 (floatRat (d.abs - 1e-11)) (floatRat (d.abs + 1e-11))
+  if d < 0 then -q else q
 
-/-- Where an arc starts, in doubles: where its own numbers put it. -/
-def arcStart (c : P2) (r start : Rat) : P2 :=
-  let (cx, cy) := (Surd.float c.1, Surd.float c.2)
-  let (r, t) := (r.float, start.float)
-  if t == 0 then (c.1 + Surd.ofRat (floatRat r), c.2) else ofFloat2 (cx + r * t.cos) (cy + r * t.sin)
+/-- The point of an arc at an angle, by its own centre and radius: on its circle exactly. -/
+def arcPoint (c : P2) (r angle : Rat) : P2 :=
+  let (co, si) := degrees (degOf angle)
+  (c.1 + Surd.ofRat r * co, c.2 + Surd.ofRat r * si)
 
-/-- A profile as leancad draws an outline: where it starts, and its legs. Each corner is where
-the segment that starts there says, a line's own point first; a whole circle is its two halves. -/
+/-- A profile as leancad draws an outline: where it starts, and its legs. A corner at an arc is
+where the arc's own numbers put it; between two lines it is their point. A whole circle is its
+two halves. -/
 def outline (j : Json) : M (P2 × List Leg) := do
   let loops ← arr j
   let some first := loops[0]? | invalid "a profile with no loop"
@@ -196,17 +202,17 @@ def outline (j : Json) : M (P2 × List Leg) := do
   | [] => invalid "a loop with no segment"
   | [.arc c r start sweep] =>
     if sweep.abs < fullTurn then invalid "a loop of one arc that does not close"
-    let p := arcStart c r start
+    let p := arcPoint c r start
     let q : P2 := (c.1 + c.1 - p.1, c.2 + c.2 - p.2)
     return (p, [.arc c (sweep > 0) q, .arc c (sweep > 0) p])
   | _ =>
     let n := segs.length
     let arr' := segs.toArray
     let startOf := fun (i : Nat) => match arr'[i]! with
-      | .line a _ => a
-      | .arc c r start _ => match arr'[(i + n - 1) % n]! with
-        | .line _ b => b
-        | _ => arcStart c r start
+      | .arc c r start _ => arcPoint c r start
+      | .line a _ => match arr'[(i + n - 1) % n]! with
+        | .arc c r start sweep => arcPoint c r (start + sweep)
+        | .line .. => a
     let legs := (List.range n).map fun i =>
       let e := startOf ((i + 1) % n)
       match arr'[i]! with
@@ -531,8 +537,7 @@ def run (st : Session) (r : Json) : M String := do
     let named := (← namedFaces (← kernel (Brep.make s)) (← points "faces")).map (·.1)
     let pull := unitOf (← r3 (← field r "pull"))
     let level := pull.dot (← p3 (← field r "origin"))
-    let deg := (← num r "angle").float * 180 / 3.141592653589793
-    let (c, sn) := degrees (floatRat deg)
+    let (c, sn) := degrees (degOf (← num r "angle"))
     st.put (← kernel (s.drafted (onAny named) pull level c sn))
   | "volume" => return valJson (← st.report (← field r "s")).volume
   | "area" =>
