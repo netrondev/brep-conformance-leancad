@@ -190,8 +190,17 @@ def arcPoint (c : Rat × Rat) (r angle : Rat) : P2 :=
   let (co, si) := degrees (degOf angle)
   (Surd.ofRat c.1 + Surd.ofRat r * co, Surd.ofRat c.2 + Surd.ofRat r * si)
 
+/-- `10·ε` (10⁻⁶ mm), the linear tolerance the adapter declares in `hello`: points nearer than it
+are one. A point names an edge or face within it, and a loop's arc centre is read where its lines
+put it within it. -/
+def tenEps : Float := 1e-6
+
 /-- A loop as an outline: where it starts and its legs. A corner at an arc is where the arc's own
-numbers put it; one between two lines is their point. A whole circle is its two halves. -/
+numbers put it; one between two lines is their point. A loop of lines and arcs by turns is taken
+with each arc touching the lines beside it exactly, if the written numbers allow it: each line
+along an exact direction near its own, through its written start, and each arc's centre where the
+two lines beside it, moved in by its radius, cross, if that is within `tenEps` of its written
+centre. A whole circle is its two halves. -/
 def outline (l : Loop) : Out (P2 × List Leg) := do
   for s in l do
     if let .other k := s then unsupported s!"a `{k}` segment: leancad's outlines are of lines and circular arcs"
@@ -206,17 +215,44 @@ def outline (l : Loop) : Out (P2 × List Leg) := do
   | _ =>
     let n := l.length
     let a := l.toArray
-    let startOf := fun (i : Nat) => match a[i]! with
+    let own := fun (i : Nat) => match a[i]! with
       | .arc c r start _ => arcPoint c r start
       | .line p _ => match a[(i + n - 1) % n]! with
         | .arc c r start sweep => arcPoint c r (start + sweep)
         | _ => p2 p
       | .other _ => (0, 0)
+    -- Each line's exact direction, as its normal to the left, and where it lies along that normal.
+    let lineOf := fun (i : Nat) => match a[i]! with
+      | .line p q =>
+        let n := degrees (degOf (floatRat (Float.atan2 (q.1 - p.1).float (p.2 - q.2).float)))
+        some (n, n.1 * Surd.ofRat p.1 + n.2 * Surd.ofRat p.2)
+      | _ => none
+    -- Each arc's centre, and where it touches the lines before and after it.
+    let touches := fun (j : Nat) => match a[j]!, lineOf ((j + n - 1) % n), lineOf ((j + 1) % n) with
+      | .arc c r _ sweep, some (u, h), some (v, k) =>
+        let ρ := Surd.ofRat (if sweep > 0 then r else -r)
+        let det := u.1 * v.2 - u.2 * v.1
+        if det.isZero then none else
+          let o := (((h + ρ) * v.2 - (k + ρ) * u.2) / det, (u.1 * (k + ρ) - v.1 * (h + ρ)) / det)
+          if F3.len ⟨Surd.float o.1 - c.1.float, Surd.float o.2 - c.2.float, 0⟩ > tenEps then none else
+            some (o, (o.1 - ρ * u.1, o.2 - ρ * u.2), (o.1 - ρ * v.1, o.2 - ρ * v.2))
+      | _, _, _ => none
+    let byTurns := n % 2 = 0 && (List.range n).all fun i => (a[i]! matches .arc ..) == (a[(i + 1) % n]! matches .line ..)
+    -- Each segment's start, and each arc's centre, as the exact reading puts them.
+    let snapped := if byTurns then (List.range n).mapM fun i =>
+        match a[i]! with
+        | .arc .. => (touches i).map fun (o, x, _) => (x, o)
+        | _ => (touches ((i + n - 1) % n)).map fun (_, _, y) => (y, y)
+      else none
+    let startOf := fun (i : Nat) => match snapped with
+      | some l => l[i]!.1
+      | none => own i
     let legs := (List.range n).map fun i =>
       let e := startOf ((i + 1) % n)
-      match a[i]! with
-      | .arc c _ _ sweep => Leg.arc (p2 c) (sweep > 0) e
-      | _ => Leg.to e
+      match a[i]!, snapped with
+      | .arc _ _ _ sweep, some l => Leg.arc l[i]!.2 (sweep > 0) e
+      | .arc c _ _ sweep, none => Leg.arc (p2 c) (sweep > 0) e
+      | _, _ => Leg.to e
     return (startOf 0, legs)
 
 /-- The outline and holes of a profile, each as a solid made by `make`: the outline less its
@@ -268,8 +304,6 @@ def revolve (f : Frame) (profile : List Loop) (angle : Rat) : Out Solid := do
 
 A point names the edge or face of a solid's boundary within `10·ε` (10⁻⁶ mm) of it: by the
 distance from the point to the edge's curve between its ends, or to the face's surface. -/
-
-def tenEps : Float := 1e-6
 
 def sub3 (a b : F3) : F3 := ⟨a.x - b.x, a.y - b.y, a.z - b.z⟩
 
@@ -410,10 +444,14 @@ def onAny (l : List (Surf × Bool)) (s : Surf) : Bool := l.any fun (t, _) => (t.
 
 /-! ### Blends -/
 
+/-- The cosine of `chain_angle` as the API sets it by default, 5° (doc/api.md, "a blend runs along the whole chain of
+its edge"), to a double's precision. A kink this near the limit may stop the chain or not, as the API allows. -/
+def chainCos : Rat := 9961946980917455 / 10000000000000000
+
 def fillet (s : Solid) (edges : List P3) (r : Rat) : Out Solid := do
   if r ≤ 0 then invalid "a fillet's radius must be above zero"
   let pick ← edgesAt (← lift (Brep.make s)) edges
-  lift (s.filleted pick r)
+  lift (s.filleted pick r chainCos)
 
 def chamfer (s : Solid) (edges : List P3) (d : Rat) : Out Solid := do
   if d ≤ 0 then invalid "a chamfer's distance must be above zero"

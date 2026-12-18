@@ -9,7 +9,7 @@ import Api
 open Lean LeanKernel Solid
 
 /-- The leancad commit this adapter is built and pinned against. -/
-def leancadRev : String := "39ef463"
+def leancadRev : String := "2659bc8"
 
 /-! ### Refusals -/
 
@@ -136,7 +136,7 @@ def names : List String :=
 
 def hello : String :=
   "{\"name\":\"leancad\",\"version\":" ++ strJson s!"0.1.0 ({leancadRev})" ++
-  ",\"tolerance\":1e-6,\"configuration\":\"\",\"protocol\":\"1.1.0\",\"supports\":[" ++
+  ",\"tolerance\":" ++ toString Api.tenEps ++ ",\"configuration\":\"\",\"protocol\":\"1.1.0\",\"supports\":[" ++
   ",".intercalate (names.map strJson) ++ "]}"
 
 def frameOf (r : Json) : M Api.Frame := do
