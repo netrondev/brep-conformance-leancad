@@ -9,7 +9,7 @@ import Api
 open Lean LeanKernel Solid
 
 /-- The leancad commit this adapter is built and pinned against. -/
-def leancadRev : String := "2659bc8"
+def leancadRev : String := "1089330"
 
 /-! ### Refusals -/
 
