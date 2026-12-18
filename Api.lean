@@ -195,8 +195,22 @@ are one. A point names an edge or face within it, and a loop's arc centre is rea
 put it within it. -/
 def tenEps : Float := 1e-6
 
+/-- Of the points where the circles about `c` and `c'` of radii `r` and `r'` cross, the one within `tenEps` of
+`near`, if there is one. -/
+def crossing (c c' : Rat × Rat) (r r' : Rat) (near : P2) : Option P2 := do
+  let D := (c'.1 - c.1, c'.2 - c.2)
+  let d2 := D.1 * D.1 + D.2 * D.2
+  if d2 == 0 then none
+  -- The crossings lie at `a` along the line of centres and `±h` square to it, as fractions of its length.
+  let a := (r * r - r' * r' + d2) / (2 * d2)
+  let some h := (Surd.ofRat (r * r / d2 - a * a)).root? | none
+  let at_ := fun (h : Surd) => (Surd.ofRat (c.1 + a * D.1) - h * Surd.ofRat D.2, Surd.ofRat (c.2 + a * D.2) + h * Surd.ofRat D.1)
+  [at_ h, at_ (-h)].find? fun x =>
+    F3.len ⟨Surd.float x.1 - Surd.float near.1, Surd.float x.2 - Surd.float near.2, 0⟩ ≤ tenEps
+
 /-- A loop as an outline: where it starts and its legs. A corner at an arc is where the arc's own
-numbers put it; one between two lines is their point. A loop of lines and arcs by turns is taken
+numbers put it, or where its circle crosses the circle of an arc before it, if that is within
+`tenEps`; one between two lines is their point. A loop of lines and arcs by turns is taken
 with each arc touching the lines beside it exactly, if the written numbers allow it: each line
 along an exact direction near its own, through its written start, and each arc's centre where the
 two lines beside it, moved in by its radius, cross, if that is within `tenEps` of its written
@@ -215,12 +229,14 @@ def outline (l : Loop) : Out (P2 × List Leg) := do
   | _ =>
     let n := l.length
     let a := l.toArray
-    let own := fun (i : Nat) => match a[i]! with
-      | .arc c r start _ => arcPoint c r start
-      | .line p _ => match a[(i + n - 1) % n]! with
-        | .arc c r start sweep => arcPoint c r (start + sweep)
-        | _ => p2 p
-      | .other _ => (0, 0)
+    let own := fun (i : Nat) => match a[i]!, a[(i + n - 1) % n]! with
+      | .arc c r start _, .arc c' r' _ _ =>
+        let p := arcPoint c r start
+        (crossing c' c r' r p).getD p
+      | .arc c r start _, _ => arcPoint c r start
+      | .line p _, .arc c r start sweep => arcPoint c r (start + sweep)
+      | .line p _, _ => p2 p
+      | .other _, _ => (0, 0)
     -- Each line's exact direction, as its normal to the left, and where it lies along that normal.
     let lineOf := fun (i : Nat) => match a[i]! with
       | .line p q =>
