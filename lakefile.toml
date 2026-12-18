@@ -13,3 +13,6 @@ path = "../leancad"
 [[lean_exe]]
 name = "leancad-adapter"
 root = "Main"
+
+[[lean_lib]]
+name = "Api"

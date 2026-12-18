@@ -5,10 +5,11 @@ on stdout. Each request is answered by leancad's own call for it, or refused as 
 import Lean.Data.Json
 import Std.Data.HashMap
 import LeanKernel
+import Api
 open Lean LeanKernel Solid
 
 /-- The leancad commit this adapter is built and pinned against. -/
-def leancadRev : String := "57e9b0c"
+def leancadRev : String := "39ef463"
 
 /-! ### Refusals -/
 
@@ -86,7 +87,7 @@ def Session.put (st : Session) (s : Solid) : M String := do
   st.solids.modify (·.insert n s)
   return toString n
 
-/-- The solid's measures, by leancad's boundary (`Solid.boundary`, as its STEP writer makes it)
+/-- The solid's measures, by leancad's boundary (`Brep.make`, as its STEP writer makes it)
 and its measure: kept, as volume and area each ask for them. -/
 def Session.boundary (st : Session) (j : Json) : M (Res Brep) := do
   let h ← handle j
@@ -94,7 +95,7 @@ def Session.boundary (st : Session) (j : Json) : M (Res Brep) := do
   | some b => pure b
   | none =>
     let s ← st.get j
-    let b := s.boundary
+    let b := Brep.make s
     st.boundaries.modify (·.insert h b)
     pure b
 
