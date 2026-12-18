@@ -195,26 +195,30 @@ are one. A point names an edge or face within it, and a loop's arc centre is rea
 put it within it. -/
 def tenEps : Float := 1e-6
 
-/-- Of the points where the circles about `c` and `c'` of radii `r` and `r'` cross, the one within `tenEps` of
-`near`, if there is one. -/
-def crossing (c c' : Rat × Rat) (r r' : Rat) (near : P2) : Option P2 := do
+/-- The points where the circles about `c` and `c'` of radii `r` and `r'` cross. -/
+def crossings (c c' : Rat × Rat) (r r' : Rat) : List P2 := Id.run do
   let D := (c'.1 - c.1, c'.2 - c.2)
   let d2 := D.1 * D.1 + D.2 * D.2
-  if d2 == 0 then none
+  if d2 == 0 then return []
   -- The crossings lie at `a` along the line of centres and `±h` square to it, as fractions of its length.
   let a := (r * r - r' * r' + d2) / (2 * d2)
-  let some h := (Surd.ofRat (r * r / d2 - a * a)).root? | none
+  let some h := (Surd.ofRat (r * r / d2 - a * a)).root? | return []
   let at_ := fun (h : Surd) => (Surd.ofRat (c.1 + a * D.1) - h * Surd.ofRat D.2, Surd.ofRat (c.2 + a * D.2) + h * Surd.ofRat D.1)
-  [at_ h, at_ (-h)].find? fun x =>
+  return [at_ h, at_ (-h)]
+
+/-- Of the points where the circles about `c` and `c'` of radii `r` and `r'` cross, the one within `tenEps` of
+`near`, if there is one. -/
+def crossing (c c' : Rat × Rat) (r r' : Rat) (near : P2) : Option P2 :=
+  (crossings c c' r r').find? fun x =>
     F3.len ⟨Surd.float x.1 - Surd.float near.1, Surd.float x.2 - Surd.float near.2, 0⟩ ≤ tenEps
 
 /-- A loop as an outline: where it starts and its legs. A corner at an arc is where the arc's own
 numbers put it, or where its circle crosses the circle of an arc before it, if that is within
-`tenEps`; one between two lines is their point. A loop of lines and arcs by turns is taken
-with each arc touching the lines beside it exactly, if the written numbers allow it: each line
-along an exact direction near its own, through its written start, and each arc's centre where the
-two lines beside it, moved in by its radius, cross, if that is within `tenEps` of its written
-centre. A whole circle is its two halves. -/
+`tenEps`; one between two lines is their point. An arc that runs smoothly, to within `tenEps`,
+into the segments on both sides of it, lines or arcs, touches them exactly: each line beside it
+runs along an exact direction near its own, and the arc's centre is where the segments beside it,
+moved in or out by its radius, cross, if that is within `tenEps` of its written centre. Of two
+such arcs side by side, the smaller moves. A whole circle is its two halves. -/
 def outline (l : Loop) : Out (P2 × List Leg) := do
   for s in l do
     if let .other k := s then unsupported s!"a `{k}` segment: leancad's outlines are of lines and circular arcs"
@@ -237,37 +241,88 @@ def outline (l : Loop) : Out (P2 × List Leg) := do
       | .line p _, .arc c r start sweep => arcPoint c r (start + sweep)
       | .line p _, _ => p2 p
       | .other _, _ => (0, 0)
-    -- Each line's exact direction, as its normal to the left, and where it lies along that normal.
+    let prev := fun (i : Nat) => (i + n - 1) % n
+    let next := fun (i : Nat) => (i + 1) % n
+    let far := fun (x : P2) (y : Rat × Rat) =>
+      F3.len ⟨Surd.float x.1 - y.1.float, Surd.float x.2 - y.2.float, 0⟩
+    -- Each arc's centre and its radius signed by its turn: its centre lies that far to the left of
+    -- its way.
+    let circle := fun (i : Nat) => match a[i]! with
+      | .arc c r _ sweep => some (c, if sweep > 0 then r else -r)
+      | _ => none
+    -- Whether the segments `i` and the one after it run on into each other smoothly, to within
+    -- `tenEps`: where a line touches an arc, its distance from the arc's centre is the radius, and
+    -- where two arcs touch, their centres are as far apart as their radii differ.
+    let smooth := fun (i : Nat) => match a[i]!, a[next i]! with
+      | .line p q, .arc c r _ sweep | .arc c r _ sweep, .line p q =>
+        let d := (q.1 - p.1, q.2 - p.2)
+        let off := (d.1 * (c.2 - p.2) - d.2 * (c.1 - p.1)).float / (d.1 * d.1 + d.2 * d.2).float.sqrt
+        (off - (if sweep > 0 then r else -r).float).abs ≤ tenEps
+      | .arc c r _ sweep, .arc c' r' _ sweep' =>
+        let (ρ, ρ') := (if sweep > 0 then r else -r, if sweep' > 0 then r' else -r')
+        ρ != ρ' && ((far (p2 c) c') - (ρ - ρ').float.abs).abs ≤ tenEps
+      | _, _ => false
+    -- An arc that runs smoothly into both segments beside it takes its centre from them, unless an
+    -- arc beside it that does the same is smaller.
+    let both := fun (i : Nat) => (a[i]! matches .arc ..) && smooth (prev i) && smooth i
+    let radius := fun (i : Nat) => match a[i]! with | .arc _ r _ _ => r | _ => 0
+    let solved := fun (i : Nat) => both i && [prev i, next i].all fun k => !both k || radius i < radius k
+    -- Each line's exact direction, as its normal to the left, through the end of it that no solved
+    -- arc moves, and where it lies along that normal.
     let lineOf := fun (i : Nat) => match a[i]! with
       | .line p q =>
-        let n := degrees (degOf (floatRat (Float.atan2 (q.1 - p.1).float (p.2 - q.2).float)))
-        some (n, n.1 * Surd.ofRat p.1 + n.2 * Surd.ofRat p.2)
+        let ν := degrees (degOf (floatRat (Float.atan2 (q.1 - p.1).float (p.2 - q.2).float)))
+        let at_ := if solved (prev i) && !solved (next i) then own (next i) else own i
+        some (ν, ν.1 * at_.1 + ν.2 * at_.2)
       | _ => none
-    -- Each arc's centre, and where it touches the lines before and after it.
-    let touches := fun (j : Nat) => match a[j]!, lineOf ((j + n - 1) % n), lineOf ((j + 1) % n) with
-      | .arc c r _ sweep, some (u, h), some (v, k) =>
-        let ρ := Surd.ofRat (if sweep > 0 then r else -r)
-        let det := u.1 * v.2 - u.2 * v.1
-        if det.isZero then none else
-          let o := (((h + ρ) * v.2 - (k + ρ) * u.2) / det, (u.1 * (k + ρ) - v.1 * (h + ρ)) / det)
-          if F3.len ⟨Surd.float o.1 - c.1.float, Surd.float o.2 - c.2.float, 0⟩ > tenEps then none else
-            some (o, (o.1 - ρ * u.1, o.2 - ρ * u.2), (o.1 - ρ * v.1, o.2 - ρ * v.2))
-      | _, _, _ => none
-    let byTurns := n % 2 = 0 && (List.range n).all fun i => (a[i]! matches .arc ..) == (a[(i + 1) % n]! matches .line ..)
-    -- Each segment's start, and each arc's centre, as the exact reading puts them.
-    let snapped := if byTurns then (List.range n).mapM fun i =>
-        match a[i]! with
-        | .arc .. => (touches i).map fun (o, x, _) => (x, o)
-        | _ => (touches ((i + n - 1) % n)).map fun (_, _, y) => (y, y)
-      else none
-    let startOf := fun (i : Nat) => match snapped with
-      | some l => l[i]!.1
-      | none => own i
+    -- The centres that a solved arc may have: where the segments beside it, moved in or out by its
+    -- radius, cross. Of them, the one within `tenEps` of its written centre.
+    let centre := fun (j : Nat) => do
+      let (c, ρ) ← circle j
+      let found : List P2 := match lineOf (prev j), lineOf (next j), circle (prev j), circle (next j) with
+        | some (u, h), some (v, k), _, _ =>
+          let det := u.1 * v.2 - u.2 * v.1
+          if det.isZero then [] else
+            [(((h + ρ) * v.2 - (k + ρ) * u.2) / det, (u.1 * (k + ρ) - v.1 * (h + ρ)) / det)]
+        | some (ν, h), none, _, some (o, σ) | none, some (ν, h), some (o, σ), _ =>
+          -- On the line `ν · x = h + ρ`, the points as far from `o` as `σ - ρ`.
+          let g := h + Surd.ofRat ρ
+          let w := (Surd.ofRat o.1 - g * ν.1, Surd.ofRat o.2 - g * ν.2)
+          let t := ν.1 * w.2 - ν.2 * w.1
+          match (t * t - (w.1 * w.1 + w.2 * w.2) + Surd.ofRat ((σ - ρ) * (σ - ρ))).root? with
+          | some e => [t + e, t - e].map fun t => (g * ν.1 - t * ν.2, g * ν.2 + t * ν.1)
+          | none => []
+        | none, none, some (o, σ), some (o', σ') => crossings o o' (σ - ρ).abs (σ' - ρ).abs
+        | _, _, _, _ => []
+      found.find? (far · c ≤ tenEps)
+    -- Where each segment starts, and the centre of each arc.
+    let centres : List (Option P2) := (List.range n).map fun i => if solved i then centre i else none
+    let centreOf := fun (i : Nat) => match centres[i]!, circle i with
+      | some o, some (_, ρ) => some (o, ρ)
+      | none, some (c, ρ) => some (p2 c, ρ)
+      | _, none => none
+    let startOf := fun (j : Nat) =>
+      let i := prev j
+      match centres[i]!, centres[j]!, a[i]!, a[j]! with
+      -- Where a line touches a solved arc: the foot of its centre.
+      | some o, _, _, .line .. | _, some o, .line .., _ =>
+        let k := if (a[i]! matches .line ..) then i else j
+        let ρ := Surd.ofRat ((circle (if k == i then j else i)).map (·.2) |>.getD 0)
+        match lineOf k with
+        | some (ν, _) => (o.1 - ρ * ν.1, o.2 - ρ * ν.2)
+        | none => own j
+      -- Where two arcs touch, one of them solved: on the line of their centres.
+      | some _, _, .arc .., .arc .. | _, some _, .arc .., .arc .. =>
+        match centreOf i, centreOf j with
+        | some (o, ρ), some (o', ρ') =>
+          let k := Surd.ofRat (ρ / (ρ - ρ'))
+          (o.1 - k * (o.1 - o'.1), o.2 - k * (o.2 - o'.2))
+        | _, _ => own j
+      | _, _, _, _ => own j
     let legs := (List.range n).map fun i =>
       let e := startOf ((i + 1) % n)
-      match a[i]!, snapped with
-      | .arc _ _ _ sweep, some l => Leg.arc l[i]!.2 (sweep > 0) e
-      | .arc c _ _ sweep, none => Leg.arc (p2 c) (sweep > 0) e
+      match a[i]!, centreOf i with
+      | .arc _ _ _ sweep, some (o, _) => Leg.arc o (sweep > 0) e
       | _, _ => Leg.to e
     return (startOf 0, legs)
 
